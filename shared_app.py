@@ -1,6 +1,7 @@
 """Vercel entrypoint for a small academic demo with fictional data only."""
 import os
 import re
+import secrets
 import sqlite3
 from tempfile import TemporaryDirectory
 from pathlib import Path
@@ -12,12 +13,12 @@ from lifedrop import create_app
 if len(os.environ['LIFEDROP_SECRET']) < 32 or len(os.environ['LIFEDROP_ADMIN_PASSWORD']) < 16:
     raise RuntimeError('Set private session and administrator secrets in Vercel.')
 token = os.environ['BLOB_READ_WRITE_TOKEN']
-store = token.split('_')[3].lower()
-if not re.fullmatch('[a-z0-9-]+', store):
+store = token.split('_')[3]
+if not re.fullmatch('[a-zA-Z0-9-]+', store):
     raise RuntimeError('Invalid Blob store ID')
 auth = {'Authorization': 'Bearer ' + token}
 name = 'lifedrop-demo-v1.sqlite'
-read_url = f'https://{store}.private.blob.vercel-storage.com/{name}?cache=0'
+read_url = f'https://{store.lower()}.private.blob.vercel-storage.com/{name}?cache=0'
 write_url = f'https://vercel.com/api/blob/?pathname={name}'
 
 # No persistent files in the function. Seed once per cold start, then
@@ -34,7 +35,10 @@ app.config.update(SESSION_COOKIE_SECURE=True)
 def load_snapshot():
     try:
         with urlopen(Request(read_url, headers=auth), timeout=10) as response:
-            return response.read(), response.headers['ETag']
+            etag = response.headers.get('ETag')
+            if not etag:
+                raise ValueError('Missing ETag')
+            return response.read(), etag
     except HTTPError as error:
         if error.code != 404:
             raise
@@ -44,6 +48,9 @@ def save_snapshot(body, etag):
     # Conditional PUT as in @vercel/blob 3.0.1. Concurrent writers must
     # refresh instead of silently replacing another user's changes.
     headers = {**auth, 'x-api-version': '13', 'x-vercel-blob-access': 'private',
+               'x-vercel-blob-store-id': store,
+               'x-api-blob-request-id': f'{store}:{secrets.token_hex(16)}',
+               'x-api-blob-request-attempt': '0',
                'x-add-random-suffix': '0', 'x-content-type': 'application/octet-stream',
                'x-allow-overwrite': '0' if etag is None else '1'}
     if etag is not None:
@@ -58,10 +65,17 @@ def open_snapshot():
         return
     try:
         body, g.etag = load_snapshot()
-        if not g.etag and body is not seed:
-            raise ValueError('Missing etag')
         g.db = sqlite3.connect(':memory:')
-        g.db.deserialize(body)
+        if hasattr(g.db, 'deserialize'):
+            g.db.deserialize(body)
+        else:
+            # Some Python builds omit the SQLite serialization API.
+            g.db.close()
+            g.workspace = TemporaryDirectory()
+            g.file = Path(g.workspace.name) / 'snapshot.db'
+            g.file.write_bytes(body)
+            g.db = sqlite3.connect(g.file)
+        g.db.execute('SELECT revision FROM live_state WHERE id=1').fetchone()
         g.db.row_factory = sqlite3.Row
         g.db.execute('PRAGMA foreign_keys=ON')
         # Respect password rotation even when restoring an older snapshot.
@@ -75,7 +89,7 @@ def persist(response):
     if (request.method == 'POST' and request.endpoint != 'logout'
             and 200 <= response.status_code < 300):
         try:
-            save_snapshot(g.db.serialize(), g.etag)
+            save_snapshot(g.file.read_bytes() if 'file' in g else g.db.serialize(), g.etag)
         except (URLError, OSError, sqlite3.Error) as error:
             if request.endpoint == 'login':
                 session.clear()
@@ -84,6 +98,12 @@ def persist(response):
                                else 'Could not confirm save. Refresh to check.')
             response.status_code = 409 if conflict else 503
     return response
+
+@app.teardown_appcontext
+def cleanup(_):
+    if 'workspace' in g:
+        g.pop('db').close()
+        g.workspace.cleanup()
 
 def event():
     # EventSource reconnects for a fresh snapshot without holding a function open.
