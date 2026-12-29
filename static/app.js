@@ -661,8 +661,8 @@ function tracking() {
 }
 function signIn(container, onSuccess) {
   container.innerHTML =
-    '<div class="card login"><h2 id="editor-title">Administrator sign in</h2><p class="sub">Access donor operations, inventory, requests and Campus Blood Exchange.</p><form id="login"><label class="field">Username<input name="username" value="admin" required autocomplete="username"></label><label class="field">Password<input name="password" type="password" value="LifedropDemo!26" required autocomplete="current-password"></label><div class="form-actions"><button>Sign in</button></div><div class="message" role="status"></div></form>' +
-    note("Credentials are prefilled for the local review demonstration.") +
+    '<div class="card login"><h2 id="editor-title">Administrator sign in</h2><p class="sub">Access donor operations, inventory, requests and Campus Blood Exchange.</p><form id="login"><label class="field">Username<input name="username" value="admin" required autocomplete="username"></label><label class="field">Password<input name="password" type="password"  required autocomplete="current-password"></label><div class="form-actions"><button>Sign in</button></div><div class="message" role="status"></div></form>' +
+    note("Use your private administrator credentials.") +
     "</div>";
   onSubmit($("#login"), async (f) => {
     let d = await api("/login", formData(f));

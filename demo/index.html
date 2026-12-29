@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LifeDrop · Blood coordination</title>
+  <link rel="icon" href="./static/logo.svg">
+  <link rel="preload" href="./static/fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="./static/style.css">
+  <script defer src="./demo.js"></script><script defer src="./browser.js"></script>
+</head>
+<body>
+  
+  <a class="skip" href="#main">Skip navigation</a>
+  <header>
+    <div class="shell bar">
+      <a class="brand" href="#home"><img src="./static/logo.svg" alt="" width="36" height="44">LifeDrop</a>
+      <nav id="navigation" aria-label="Main">
+        <a href="#home" data-page="home">Home</a>
+        <a href="#donors" data-page="donors">Find donors</a>
+        <a href="#stock" data-page="stock">Blood availability</a>
+        <a href="#track" data-page="track">Track request</a>
+        <a class="mobile" href="#request" data-page="request">Request blood</a>
+        <a class="mobile" href="#admin" data-page="admin"><svg class="icon" aria-hidden="true"><use href="./static/icons.svg#shield-check"/></svg> Admin</a>
+      </nav>
+      <div class="tools">
+        <a href="#admin" data-page="admin" class="admin"><svg class="icon" aria-hidden="true"><use href="./static/icons.svg#shield-check"/></svg><span id="authBtn">Admin</span></a>
+        <a href="#register" class="action join"><svg class="icon" aria-hidden="true"><use href="./static/icons.svg#heart"/></svg> Become a donor</a>
+        <button class="mobile" id="menu" aria-label="Menu" aria-controls="navigation" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="./static/icons.svg#menu"/></svg><svg class="icon" aria-hidden="true"><use href="./static/icons.svg#x"/></svg></button>
+      </div>
+    </div>
+  </header>
+  <main id="main" tabindex="-1">
+    <div class="shell intro">
+      <div><a href="#home"><svg class="icon" aria-hidden="true"><use href="./static/icons.svg#arrow-left"/></svg> Home</a><h1 id="heading"></h1></div>
+      <img id="emblem" alt="">
+    </div>
+    <div id="view" class="shell"><p role="status" style="padding:3rem 0">Loading the LifeDrop demo…</p></div>
+  </main>
+  <footer class="shell">
+    <span><svg class="icon" aria-hidden="true"><use href="./static/icons.svg#graduation-cap"/></svg> Academic demo</span>
+    <p>Fictional data only. Changes stay in this browser tab and reset when you close it. Confirm blood availability with a licensed blood bank. For emergencies, contact local emergency services.</p>
+  </footer>
+  <template id="landing">
+    <section class="hero">
+      <div class="copy">
+        <div class="eyebrow"><svg class="icon" aria-hidden="true"><use href="./static/icons.svg#activity"/></svg> Blood donation network</div>
+        <h1>Every drop<br><span>saves lives.</span></h1>
+        <p>Find blood donors, check local availability, and coordinate emergency requests in one place.</p>
+        <div class="actions">
+          <a class="action" href="#donors"><svg class="icon" aria-hidden="true"><use href="./static/icons.svg#search"/></svg> Find a donor</a>
+          <a class="action subtle" href="#request"><svg class="icon" aria-hidden="true"><use href="./static/icons.svg#droplets"/></svg> Request blood</a>
+        </div>
+      </div>
+      <div class="scene" aria-hidden="true">
+        <div class="pool"></div>
+        <div class="orbit"></div><div class="orbit second"></div>
+        <div class="layer main-drop"><img fetchpriority="high" src="./static/art/drop.webp" alt=""></div>
+        
+        <div class="layer cell c1"><img src="./static/art/cell1.webp" alt=""></div>
+        
+        <div class="layer cell c2"><img src="./static/art/cell0.webp" alt=""></div>
+        
+        <div class="layer cell c3"><img src="./static/art/cell2.webp" alt=""></div>
+        
+        <div class="layer cell c4"><img src="./static/art/far1.webp" alt=""></div>
+        
+        <div class="layer cell c5"><img src="./static/art/far0.webp" alt=""></div>
+        
+        <div class="layer cell c6"><img src="./static/art/far2.webp" alt=""></div>
+        
+        <i></i><i></i><i></i><i></i><i></i>
+      </div>
+      <button id="motion" aria-label="Pause animation" title="Pause animation"><svg class="icon" aria-hidden="true"><use href="./static/icons.svg#pause"/></svg><svg class="icon" aria-hidden="true"><use href="./static/icons.svg#play"/></svg></button>
+    </section>
+    <section id="stats" class="stats" aria-label="Network summary"></section>
+    <section class="quick">
+      <div class="section-head"><h2>Quick access</h2><span class="demo">Tab-only demo · Fictional data only</span></div>
+      <div class="services">
+        
+        <a class="service" href="#donors">
+          <h3>Find donors</h3><p>Search by blood group and city.</p><svg class="icon" aria-hidden="true"><use href="./static/icons.svg#arrow-right"/></svg>
+          <img src="./static/art/donors.webp" alt="">
+        </a>
+        
+        <a class="service" href="#stock">
+          <h3>Blood availability</h3><p>Check reported blood stock.</p><svg class="icon" aria-hidden="true"><use href="./static/icons.svg#arrow-right"/></svg>
+          <img src="./static/art/stock.webp" alt="">
+        </a>
+        
+        <a class="service" href="#track">
+          <h3>Track request</h3><p>Follow a request by its ID.</p><svg class="icon" aria-hidden="true"><use href="./static/icons.svg#arrow-right"/></svg>
+          <img src="./static/art/track.webp" alt="">
+        </a>
+        
+        <a class="service" href="#register">
+          <h3>Become a donor</h3><p>Join the volunteer registry.</p><svg class="icon" aria-hidden="true"><use href="./static/icons.svg#arrow-right"/></svg>
+          <img src="./static/art/register.webp" alt="">
+        </a>
+        
+        <a class="service" href="#request">
+          <h3>Request blood</h3><p>Create a request for blood.</p><svg class="icon" aria-hidden="true"><use href="./static/icons.svg#arrow-right"/></svg>
+          <img src="./static/art/request.webp" alt="">
+        </a>
+        
+        <a class="service" href="#admin">
+          <h3>Campus exchange</h3><p>Manage shared blood reserves.</p><svg class="icon" aria-hidden="true"><use href="./static/icons.svg#arrow-right"/></svg>
+          <img src="./static/art/admin.webp" alt="">
+        </a>
+        
+      </div>
+    </section>
+  </template>
+</body>
+</html>
