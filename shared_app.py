@@ -75,6 +75,9 @@ def open_snapshot():
             g.file = Path(g.workspace.name) / 'snapshot.db'
             g.file.write_bytes(body)
             g.db = sqlite3.connect(g.file)
+        # Older shared snapshots predate transfer undo. Apply the idempotent schema before use.
+        if not g.db.execute("SELECT 1 FROM sqlite_master WHERE type='view' AND name='current_transfers'").fetchone():
+            g.db.executescript(Path(__file__).with_name('schema.sql').read_text())
         g.db.execute('SELECT revision FROM live_state WHERE id=1').fetchone()
         g.db.row_factory = sqlite3.Row
         g.db.execute('PRAGMA foreign_keys=ON')

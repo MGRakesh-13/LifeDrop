@@ -10,6 +10,15 @@ CREATE TABLE IF NOT EXISTS matches(id INTEGER PRIMARY KEY, request_id TEXT NOT N
 CREATE TABLE IF NOT EXISTS audit_log(id INTEGER PRIMARY KEY, user_id INTEGER REFERENCES users(id), action TEXT NOT NULL, target TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS transfers(id INTEGER PRIMARY KEY, receiving_stock_id INTEGER NOT NULL REFERENCES inventory(id), offering_stock_id INTEGER NOT NULL REFERENCES inventory(id), blood_group TEXT NOT NULL, units INTEGER NOT NULL CHECK(units>0), status TEXT NOT NULL CHECK(status IN ('Proposed','Accepted','Declined')), created_at TEXT NOT NULL, CHECK(receiving_stock_id<>offering_stock_id));
 
+-- Retain original decisions while releasing both sides of an undone proposal.
+CREATE TABLE IF NOT EXISTS transfer_undos(
+    transfer_id INTEGER PRIMARY KEY REFERENCES transfers(id),
+    undone_at TEXT NOT NULL
+);
+CREATE VIEW IF NOT EXISTS current_transfers AS
+    SELECT t.* FROM transfers t
+    WHERE NOT EXISTS (SELECT 1 FROM transfer_undos u WHERE u.transfer_id=t.id);
+
 -- Shared cursor for live clients, including across server restarts.
 CREATE TABLE IF NOT EXISTS live_state (
     id INTEGER PRIMARY KEY CHECK (id=1),
