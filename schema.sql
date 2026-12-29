@@ -9,3 +9,10 @@ CREATE TABLE IF NOT EXISTS request_history(id INTEGER PRIMARY KEY, request_id TE
 CREATE TABLE IF NOT EXISTS matches(id INTEGER PRIMARY KEY, request_id TEXT NOT NULL REFERENCES requests(id), source TEXT NOT NULL, units INTEGER NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS audit_log(id INTEGER PRIMARY KEY, user_id INTEGER REFERENCES users(id), action TEXT NOT NULL, target TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS transfers(id INTEGER PRIMARY KEY, receiving_stock_id INTEGER NOT NULL REFERENCES inventory(id), offering_stock_id INTEGER NOT NULL REFERENCES inventory(id), blood_group TEXT NOT NULL, units INTEGER NOT NULL CHECK(units>0), status TEXT NOT NULL CHECK(status IN ('Proposed','Accepted','Declined')), created_at TEXT NOT NULL, CHECK(receiving_stock_id<>offering_stock_id));
+
+-- Shared cursor for live clients, including across server restarts.
+CREATE TABLE IF NOT EXISTS live_state (
+    id INTEGER PRIMARY KEY CHECK (id=1),
+    revision INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO live_state(id) VALUES(1);

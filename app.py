@@ -4,6 +4,8 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 import sqlite3, secrets, re, os
+from threading import Condition
+from flask import Response, stream_with_context
 
 ROOT = Path(__file__).resolve().parent
 GROUPS = ('A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-')
@@ -68,12 +70,45 @@ def create_app(database=None, testing=False):
         response.headers['Referrer-Policy']='no-referrer'
         response.headers['Cache-Control']='no-store'
         return response
+    changes = Condition()
+
+    def revision():
+        # A new UTC day can change expiry and freshness without a database write.
+        return f"{today()}:{one('SELECT revision FROM live_state WHERE id=1')[0]}"
+
+    def commit_change():
+        db().execute('UPDATE live_state SET revision=revision+1 WHERE id=1')
+        db().commit()
+        with changes:
+            changes.notify_all()
+
+    @app.get('/api/revision')
+    def current_revision():
+        return jsonify(revision=revision())
+
+    @app.get('/api/events')
+    def events():
+        # Only broadcast a cursor. Records still go through their authorized endpoints.
+        @stream_with_context
+        def stream():
+            with changes:
+                current = revision()
+            while True:
+                yield f"data: {current}\n\n"
+                with changes:
+                    # A heartbeat detects disconnected clients and other server processes.
+                    if revision() == current:
+                        changes.wait(timeout=4)
+                    current = revision()
+        return Response(stream(), mimetype='text/event-stream',
+                        headers={'X-Accel-Buffering':'no'})
+
     @app.get('/')
     def index(): return render_template('index.html')
     @app.get('/api/session')
     def get_session():
         if not session.get('csrf'): session['csrf']=secrets.token_urlsafe(24)
-        return jsonify(csrf=session['csrf'],admin=admin())
+        return jsonify(csrf=session['csrf'],admin=admin(),revision=revision())
     @app.get('/api/summary')
     def summary():
         stocks=stock_rows()
@@ -97,7 +132,7 @@ def create_app(database=None, testing=False):
         try:
             cursor=db().execute('INSERT INTO donors(name,contact,blood_group,city,consent,willing,created_at) VALUES(?,?,?,?,1,?,?)',
                                 (name,normalized,group,city,int(d.get('willing') is True),now()))
-            db().commit()
+            commit_change()
         except sqlite3.IntegrityError: return err('A donor with this contact is already registered.',409)
         return jsonify(id=cursor.lastrowid,message='Donor registered successfully.'),201
     @app.get('/api/stock')
@@ -105,7 +140,8 @@ def create_app(database=None, testing=False):
         group=request.args.get('group',''); city=clean(request.args.get('city'))
         if group not in GROUPS or not city: return err('Choose a blood group and enter a city.')
         items=stock_rows(group,city)
-        return jsonify(items=items)
+        institutions=rows("SELECT id,name,city FROM institutions WHERE verified=1 AND LOWER(city)=LOWER(?) ORDER BY name",(city,))
+        return jsonify(items=items,institutions=institutions,today=today())
     @app.post('/api/requests')
     def submit_request():
         d=data(); group=d.get('group'); city=clean(d.get('city')); contact=clean(d.get('contact'),30)
@@ -116,7 +152,7 @@ def create_app(database=None, testing=False):
         db().execute('INSERT INTO requests(id,name,blood_group,units,city,contact,status,created_at) VALUES(?,?,?,?,?,?,?,?)',
                      (rid,name,group,units,city,contact,'Pending',now()))
         db().execute('INSERT INTO request_history(request_id,old_status,new_status,changed_at) VALUES(?,?,?,?)',(rid,None,'Pending',now()))
-        db().commit()
+        commit_change()
         return jsonify(id=rid,status='Pending',message='Request submitted. Save your tracking ID.'),201
     @app.get('/api/requests/<rid>')
     def track(rid):
@@ -128,7 +164,7 @@ def create_app(database=None, testing=False):
         d=data(); user=one('SELECT * FROM users WHERE username=?',(clean(d.get('username')),))
         if not user or not check_password_hash(user['password_hash'],str(d.get('password',''))): return err('Invalid username or password.',401)
         session.clear(); session.update(uid=user['id'],role=user['role'],csrf=secrets.token_urlsafe(24))
-        audit('Signed in','Admin console'); db().commit()
+        audit('Signed in','Admin console'); commit_change()
         return jsonify(admin=True,csrf=session['csrf'])
     @app.post('/api/logout')
     def logout():
@@ -164,23 +200,54 @@ def create_app(database=None, testing=False):
         d=data()
         if type(d.get('consent')) is not bool or type(d.get('willing')) is not bool:return err('Invalid donor settings.')
         db().execute('UPDATE donors SET consent=?,willing=? WHERE id=?',(int(d['consent']),int(d['willing']),did))
-        audit('Updated donor preferences',str(did)); db().commit()
+        audit('Updated donor preferences',str(did)); commit_change()
         return jsonify(message='Donor preferences saved.')
+    @app.post('/api/admin/stock')
     @app.post('/api/admin/stock/<int:sid>')
-    def update_stock(sid):
+    def update_stock(sid=None):
         if not admin(): return err('Admin sign-in required.',403)
-        if not one('SELECT id FROM inventory WHERE id=?',(sid,)): return err('Stock record not found.',404)
-        d=data(); units=positive(d.get('units'),True); expiry=d.get('expiry'); reported=d.get('reported'); minimum=positive(d.get('minimum'),True)
-        if units is None or minimum is None or not date_valid(expiry) or not date_valid(reported) or reported>today():
-            return err('Enter valid stock, minimum and dates; report date cannot be in future.')
-        stock=one('SELECT institution_id,blood_group FROM inventory WHERE id=?',(sid,))
-        db().execute('UPDATE inventory SET units=?,expiry_date=?,reported_date=? WHERE id=?',(units,expiry,reported,sid))
-        db().execute('INSERT INTO thresholds(institution_id,blood_group,minimum_units) VALUES(?,?,?) ON CONFLICT(institution_id,blood_group) DO UPDATE SET minimum_units=excluded.minimum_units',(stock['institution_id'],stock['blood_group'],minimum))
-        audit('Updated stock',str(sid)); db().commit()
-        return jsonify(message='Stock report updated.')
+        d=data()
+        units=positive(d.get('units'),True)
+        minimum=positive(d.get('minimum'),True)
+        expiry,reported=d.get('expiry'),d.get('reported')
+        if units is None or minimum is None:
+            return err('Units and minimum must be whole numbers from 0 to 1000.')
+        if not date_valid(expiry) or not date_valid(reported) or reported>today():
+            return err('Enter valid dates. The report date cannot be in the future.')
+
+        # Keep the comparison and write together so a second editor cannot lose an addition.
+        db().execute('BEGIN IMMEDIATE')
+        if sid is None:
+            institution=positive(d.get('institution'))
+            group=d.get('group')
+            if group not in GROUPS or not one('SELECT id FROM institutions WHERE id=? AND verified=1',(institution,)):
+                return err('Select a verified institution and blood group.')
+            if expiry<today():
+                return err('Choose an expiry date of today or later.')
+            if one('SELECT id FROM inventory WHERE institution_id=? AND blood_group=?',(institution,group)):
+                return err('This report already exists. Search again and edit the existing row.',409)
+            sid=db().execute('INSERT INTO inventory(institution_id,blood_group,units,expiry_date,reported_date) VALUES(?,?,?,?,?)',
+                             (institution,group,units,expiry,reported)).lastrowid
+            action=f'Created stock ({group}): {units} units'
+            status=201
+        else:
+            stock=one("""SELECT i.*, COALESCE(t.minimum_units,3) AS minimum_units FROM inventory i
+                         LEFT JOIN thresholds t USING(institution_id,blood_group) WHERE i.id=?""",(sid,))
+            if not stock: return err('Stock record not found.',404)
+            institution,group=stock['institution_id'],stock['blood_group']
+            if 'expected' in d and d['expected']!={k:stock[k] for k in ('units','expiry_date','reported_date','minimum_units')}:
+                return err('Stock changed since this page loaded. Close this window and search again.',409)
+            db().execute('UPDATE inventory SET units=?,expiry_date=?,reported_date=? WHERE id=?',(units,expiry,reported,sid))
+            action=f"Updated stock ({group}): {stock['units']} → {units} units"
+            status=200
+        db().execute('INSERT INTO thresholds(institution_id,blood_group,minimum_units) VALUES(?,?,?) ON CONFLICT(institution_id,blood_group) DO UPDATE SET minimum_units=excluded.minimum_units',(institution,group,minimum))
+        audit(action,str(sid))
+        commit_change()
+        return jsonify(id=sid,message=f'{group} stock saved. Reported units: {units}.'),status
     @app.post('/api/admin/requests/<rid>')
     def update_request(rid):
         if not admin(): return err('Admin sign-in required.',403)
+        db().execute('BEGIN IMMEDIATE')
         rec=one('SELECT status FROM requests WHERE id=?',(rid,))
         if not rec:return err('Request not found.',404)
         target=data().get('status'); allowed=STATES[STATES.index(rec['status'])+1:STATES.index(rec['status'])+2]
@@ -188,11 +255,12 @@ def create_app(database=None, testing=False):
         db().execute('UPDATE requests SET status=? WHERE id=?',(target,rid))
         db().execute('INSERT INTO request_history(request_id,old_status,new_status,changed_at) VALUES(?,?,?,?)',(rid,rec['status'],target,now()))
         if target=='Matched': db().execute('INSERT INTO matches(request_id,source,units,created_at) VALUES(?,?,?,?)',(rid,'Demo administrator reviewed a potential match',one('SELECT units FROM requests WHERE id=?',(rid,))[0],now()))
-        audit('Request status → '+target,rid);db().commit()
+        audit('Request status → '+target,rid);commit_change()
         return jsonify(message='Request status updated.')
     @app.post('/api/admin/transfers')
     def propose_transfer():
         if not admin(): return err('Admin sign-in required.',403)
+        db().execute('BEGIN IMMEDIATE')
         d=data(); receiving=positive(d.get('receiving')); offering=positive(d.get('offering')); units=positive(d.get('units'))
         stocks={r['id']:r for r in stock_rows()}
         a,b=stocks.get(receiving),stocks.get(offering)
@@ -203,11 +271,12 @@ def create_app(database=None, testing=False):
         if units>min(a['minimum_units']-a['usable_units']-inbound,b['usable_units']-b['minimum_units']-reserved):
             return err('Proposal exceeds the outstanding shortage or available surplus above reserve.')
         cursor=db().execute('INSERT INTO transfers(receiving_stock_id,offering_stock_id,blood_group,units,status,created_at) VALUES(?,?,?,?,?,?)',(receiving,offering,a['blood_group'],units,'Proposed',now()))
-        audit('Proposed campus exchange',str(cursor.lastrowid));db().commit()
+        audit('Proposed campus exchange',str(cursor.lastrowid));commit_change()
         return jsonify(message='Transfer proposal recorded for review. No physical transfer is confirmed.'),201
     @app.post('/api/admin/transfers/<int:tid>')
     def review_transfer(tid):
         if not admin(): return err('Admin sign-in required.',403)
+        db().execute('BEGIN IMMEDIATE')
         item=one('SELECT * FROM transfers WHERE id=?',(tid,)); target=data().get('status')
         if not item or item['status']!='Proposed' or target not in ('Accepted','Declined'): return err('Choose a pending proposal and a valid decision.')
         if target=='Accepted':
@@ -215,7 +284,7 @@ def create_app(database=None, testing=False):
             reserved=one("SELECT COALESCE(SUM(units),0) FROM transfers WHERE offering_stock_id=? AND status IN ('Proposed','Accepted')",(item['offering_stock_id'],))[0]
             if not a or not b or not a['shortage'] or b['status']!='Available' or b['usable_units']-b['minimum_units']<reserved:
                 return err('Stock changed. Decline this proposal and review a fresh recommendation.')
-        db().execute('UPDATE transfers SET status=? WHERE id=?',(target,tid));audit('Campus exchange '+target,str(tid));db().commit()
+        db().execute('UPDATE transfers SET status=? WHERE id=?',(target,tid));audit('Campus exchange '+target,str(tid));commit_change()
         return jsonify(message='Coordination decision saved; stock has not been physically moved.')
     with app.app_context():
         db().executescript((ROOT/'schema.sql').read_text())

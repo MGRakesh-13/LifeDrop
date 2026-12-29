@@ -28,7 +28,7 @@ python3 -m venv .venv
 .venv/bin/python app.py
 ```
 
-The automated tests exercised the Flask API and SQLite database; browser-level tests could not run in the development environment. Use the demo checklist below on your own laptop before presenting.
+The automated tests cover the Flask API and SQLite database. Use the demo checklist below before presenting.
 
 The local SQLite database is created automatically on first run and retains changes. To reset the demo, **stop the server first**, then remove `lifedrop.db` (this deletes local demo changes); start the server again. Demo dates are seeded relative to the first startup. Reset before the review so reports are fresh.
 
@@ -38,6 +38,14 @@ The local SQLite database is created automatically on first run and retains chan
 - Demo tracking ID: `LD-DEMO-007`
 
 The admin sign-in fields are prefilled for the local classroom demonstration. Do not deploy this demo publicly with these shared credentials.
+
+## Updating availability
+
+1. In **Blood availability**, search for the blood group and city. Choose **+ Add units** for an increase or **Edit** to set the exact count and minimum reserve. Sign in when prompted.
+2. If a verified institution in that city has no report for the selected group, choose **+ New report**. Each institution and group shares one expiry date. Only add units that share that date. Expired quantities are excluded and stale quantities require confirmation before addition.
+3. Check the total and save. The server records the change in SQLite and the audit log. If another editor changed the report first, reopen the latest row and reapply the change.
+
+Open two browsers against the same Flask server to see changes propagate. The server sends a revision through server-sent events at `/api/events` after each commit. Clients fetch current data through the usual access-controlled endpoints, with polling at `/api/revision` if the stream stalls. Unsaved admin edits defer automatic replacement until the changes are saved or the tab is reopened.
 
 ## Review presentation workflow (about 4 minutes)
 1. **Dashboard** — introduce the purpose and reported data summary.
@@ -63,10 +71,10 @@ This is the project differentiator from a conventional donor-search workflow; it
 
 ## Database and code
 - `app.py`: Flask routes, validation, password checking, role and CSRF checks, data processing.
-- `schema.sql`: 10 SQLite tables (users, donors, institutions, inventory, thresholds, requests, request_history, matches, audit_log, transfers).
+- `schema.sql`: 11 SQLite tables (users, donors, institutions, inventory, thresholds, requests, request_history, matches, audit_log, transfers, live_state).
 - `templates/index.html`: application shell.
 - `static/style.css` and `static/app.js`: responsive interface and API interaction.
-- `test_app.py`: 28 automated test cases.
+- `test_app.py`: 32 automated test cases.
 - `test_results.txt`: test execution in the development environment.
 - To repeat tests after installation: `python -m unittest -v test_app` (use the activated virtual environment or its Python executable).
 

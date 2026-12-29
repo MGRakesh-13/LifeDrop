@@ -68,4 +68,51 @@ class LifeDropTests(unittest.TestCase):
         self.login();self.assertEqual(self.post('/admin/requests/LD-DEMO-008',{'status':'Closed'}).status_code,400)
     def test_T28_transfer_role(self):self.assertEqual(self.post('/admin/transfers',{'receiving':2,'offering':5,'units':2}).status_code,403)
 
+    def test_stock_create_and_duplicate(self):
+        report = dict(institution=1, group='AB-', units=6, minimum=3, expiry=ago(-7), reported=today())
+        self.assertEqual(self.post('/admin/stock', report).status_code, 403)
+        self.login()
+        initial = self.get('/summary').json['available']
+        self.assertEqual(self.post('/admin/stock', report).status_code, 201)
+        self.assertEqual(self.post('/admin/stock', report).status_code, 409)
+        self.assertEqual(self.get('/summary').json['available'], initial + 6)
+        item, = self.get('/stock?group=AB-&city=Bengaluru').json['items']
+        self.assertEqual(item['usable_units'], 6)
+        self.assertEqual(item['name'], 'Demo Campus North')
+        self.assertIn('Created stock', self.get('/admin').json['logs'][0]['action'])
+
+    def test_stock_invalid_new_report(self):
+        self.login()
+        report = dict(institution=1, group='AB-', units=6, minimum=3, expiry=ago(-7), reported=today())
+        before = self.get('/revision').json
+        for field, value in [('units', -1), ('units', 1.2), ('units', 1001), ('institution', 999),
+                             ('minimum', -1), ('group', 'invalid'), ('expiry', ago(1)), ('reported', ago(-1))]:
+            with self.subTest(field=field, value=value):
+                self.assertEqual(self.post('/admin/stock', {**report, field: value}).status_code, 400)
+        self.assertEqual(self.get('/revision').json, before)
+
+    def test_stock_conflict_and_alerts(self):
+        self.login()
+        item = next(r for r in self.get('/admin').json['stocks'] if r['id'] == 2)
+        expected = {k:item[k] for k in ('units','minimum_units','expiry_date','reported_date')}
+        report = dict(expected=expected, units=4, minimum=3, expiry=item['expiry_date'], reported=today())
+        before = self.get('/revision').json
+        self.assertEqual(self.post('/admin/stock/2', report).status_code, 200)
+        after = self.get('/revision').json
+        self.assertNotEqual(after, before)
+        self.assertEqual(self.post('/admin/stock/2', {**report, 'units':8}).status_code, 409)
+        self.assertEqual(self.get('/revision').json, after)
+        self.assertFalse(any(r['id']==2 for r in self.get('/admin').json['alerts']))
+        row = next(r for r in self.get('/stock?group=O-&city=Bengaluru').json['items'] if r['id']==2)
+        self.assertEqual(row['units'], 4)
+
+    def test_event_stream_sends_cursor_only(self):
+        revision = self.get('/revision').json['revision']
+        stream = self.client.get('/api/events', buffered=False)
+        try:
+            self.assertEqual(stream.mimetype, 'text/event-stream')
+            self.assertEqual(next(iter(stream.response)).decode(), f'data: {revision}\n\n')
+        finally:
+            stream.close()
+
 if __name__=='__main__': unittest.main(verbosity=2)
