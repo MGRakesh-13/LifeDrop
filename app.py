@@ -175,8 +175,8 @@ def create_app(database=None, testing=False):
         if not admin(): return err('Admin sign-in required.',403)
         stocks=stock_rows()
         alerts=[]
-        outbound={r['offering_stock_id']:r['units'] for r in rows("SELECT offering_stock_id,SUM(units) AS units FROM transfers WHERE status IN ('Proposed','Accepted') GROUP BY offering_stock_id")}
-        inbound={r['receiving_stock_id']:r['units'] for r in rows("SELECT receiving_stock_id,SUM(units) AS units FROM transfers WHERE status IN ('Proposed','Accepted') GROUP BY receiving_stock_id")}
+        outbound={r['offering_stock_id']:r['units'] for r in rows("SELECT offering_stock_id,SUM(units) AS units FROM current_transfers WHERE status IN ('Proposed','Accepted') GROUP BY offering_stock_id")}
+        inbound={r['receiving_stock_id']:r['units'] for r in rows("SELECT receiving_stock_id,SUM(units) AS units FROM current_transfers WHERE status IN ('Proposed','Accepted') GROUP BY receiving_stock_id")}
         for r in stocks:
             if r['shortage']:
                 need=max(0,r['minimum_units']-r['usable_units']-inbound.get(r['id'],0))
@@ -189,7 +189,7 @@ def create_app(database=None, testing=False):
         return jsonify(stocks=stocks,alerts=alerts,donors=rows('SELECT * FROM donors ORDER BY id DESC'),
                        requests=rows('SELECT * FROM requests ORDER BY created_at DESC'),
                        transfers=rows('''SELECT x.*,a.name AS receiving,b.name AS offering
-                           FROM transfers x JOIN inventory i ON i.id=x.receiving_stock_id
+                           FROM current_transfers x JOIN inventory i ON i.id=x.receiving_stock_id
                            JOIN inventory j ON j.id=x.offering_stock_id
                            JOIN institutions a ON a.id=i.institution_id JOIN institutions b ON b.id=j.institution_id
                            ORDER BY x.id DESC'''),logs=rows('SELECT action,target,created_at FROM audit_log ORDER BY id DESC LIMIT 30'))
@@ -266,8 +266,8 @@ def create_app(database=None, testing=False):
         a,b=stocks.get(receiving),stocks.get(offering)
         if not a or not b or not units or not a['shortage'] or b['status']!='Available' or a['blood_group']!=b['blood_group'] or a['city'].lower()!=b['city'].lower() or a['institution_id']==b['institution_id']:
             return err('Select a current shortage and an eligible same-city institution.')
-        reserved=one("SELECT COALESCE(SUM(units),0) FROM transfers WHERE offering_stock_id=? AND status IN ('Proposed','Accepted')",(offering,))[0]
-        inbound=one("SELECT COALESCE(SUM(units),0) FROM transfers WHERE receiving_stock_id=? AND status IN ('Proposed','Accepted')",(receiving,))[0]
+        reserved=one("SELECT COALESCE(SUM(units),0) FROM current_transfers WHERE offering_stock_id=? AND status IN ('Proposed','Accepted')",(offering,))[0]
+        inbound=one("SELECT COALESCE(SUM(units),0) FROM current_transfers WHERE receiving_stock_id=? AND status IN ('Proposed','Accepted')",(receiving,))[0]
         if units>min(a['minimum_units']-a['usable_units']-inbound,b['usable_units']-b['minimum_units']-reserved):
             return err('Proposal exceeds the outstanding shortage or available surplus above reserve.')
         cursor=db().execute('INSERT INTO transfers(receiving_stock_id,offering_stock_id,blood_group,units,status,created_at) VALUES(?,?,?,?,?,?)',(receiving,offering,a['blood_group'],units,'Proposed',now()))
@@ -277,11 +277,18 @@ def create_app(database=None, testing=False):
     def review_transfer(tid):
         if not admin(): return err('Admin sign-in required.',403)
         db().execute('BEGIN IMMEDIATE')
-        item=one('SELECT * FROM transfers WHERE id=?',(tid,)); target=data().get('status')
+        item=one('SELECT * FROM current_transfers WHERE id=?',(tid,)); target=data().get('status')
+        if target=='Undone':
+            if not item or item['status']!='Accepted':
+                return err('Only an accepted proposal can be undone. Refresh and try again.',409)
+            db().execute('INSERT INTO transfer_undos(transfer_id,undone_at) VALUES(?,?)',(tid,now()))
+            audit('Campus exchange undone',str(tid))
+            commit_change()
+            return jsonify(message='Proposal undone. Inventory is unchanged. Recommendations have been recalculated.')
         if not item or item['status']!='Proposed' or target not in ('Accepted','Declined'): return err('Choose a pending proposal and a valid decision.')
         if target=='Accepted':
             stocks={r['id']:r for r in stock_rows()}; a,b=stocks.get(item['receiving_stock_id']),stocks.get(item['offering_stock_id'])
-            reserved=one("SELECT COALESCE(SUM(units),0) FROM transfers WHERE offering_stock_id=? AND status IN ('Proposed','Accepted')",(item['offering_stock_id'],))[0]
+            reserved=one("SELECT COALESCE(SUM(units),0) FROM current_transfers WHERE offering_stock_id=? AND status IN ('Proposed','Accepted')",(item['offering_stock_id'],))[0]
             if not a or not b or not a['shortage'] or b['status']!='Available' or b['usable_units']-b['minimum_units']<reserved:
                 return err('Stock changed. Decline this proposal and review a fresh recommendation.')
         db().execute('UPDATE transfers SET status=? WHERE id=?',(target,tid));audit('Campus exchange '+target,str(tid));commit_change()

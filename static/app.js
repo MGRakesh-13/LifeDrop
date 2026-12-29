@@ -841,7 +841,9 @@ function showAdmin(t, d) {
               '" data-status="Accepted">Accept</button><button class="mini subtle" data-review="' +
               x.id +
               '" data-status="Declined">Decline</button></div>'
-            : "Recorded",
+            : x.status === "Accepted"
+              ? `<button class="mini subtle" data-review="${x.id}" data-status="Undone">Undo</button>`
+              : "Recorded",
         ]),
       ) +
       note(
@@ -858,10 +860,17 @@ function showAdmin(t, d) {
     );
     document.querySelectorAll("[data-review]").forEach(
       (b) =>
-        (b.onclick = () =>
-          save("/admin/transfers/" + b.dataset.review, {
+        (b.onclick = () => {
+          if (b.dataset.status === "Undone") {
+            const x = d.transfers.find((item) => String(item.id) === b.dataset.review);
+            if (!confirm(
+              `Undo the accepted proposal for ${x.units} ${x.blood_group} unit(s) from ${x.offering} to ${x.receiving}?\n\nThis releases the reservation and removes the proposal from this list. Inventory stays the same. The audit log keeps both decisions.`,
+            )) return;
+          }
+          return save("/admin/transfers/" + b.dataset.review, {
             status: b.dataset.status,
-          })),
+          });
+        }),
     );
   } else if (adminTab === "requests") {
     body.innerHTML =

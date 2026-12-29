@@ -66,6 +66,31 @@ class LifeDropTests(unittest.TestCase):
     def test_T26_csrf(self):self.assertEqual(self.client.post('/api/donors',json=self.donor()).status_code,403)
     def test_T27_transition(self):
         self.login();self.assertEqual(self.post('/admin/requests/LD-DEMO-008',{'status':'Closed'}).status_code,400)
+    def test_undo_accepted_transfer_and_repeat(self):
+        self.login()
+        before=self.get('/admin').json
+        proposal=dict(receiving=2,offering=5,units=2)
+        self.assertEqual(self.post('/admin/transfers',proposal).status_code,201)
+        tid=self.get('/admin').json['transfers'][0]['id']
+        path=f'/admin/transfers/{tid}'
+        undo={'status':'Undone'}
+        self.assertEqual(self.post(path,undo).status_code,409)
+        self.assertEqual(self.post(path,{'status':'Accepted'}).status_code,200)
+        self.assertEqual(self.post('/admin/transfers',proposal).status_code,400)
+        self.assertEqual(self.post(path,undo).status_code,200)
+        self.assertEqual(self.post(path,undo).status_code,409)
+        after=self.get('/admin').json
+        for key in ('alerts','stocks','transfers'):
+            self.assertEqual(before[key],after[key])
+        self.assertEqual(after['logs'][0]['action'],'Campus exchange undone')
+        self.assertEqual(after['logs'][1]['action'],'Campus exchange Accepted')
+        self.assertEqual(self.post('/admin/transfers',proposal).status_code,201)
+        self.assertEqual(self.post(path,undo).status_code,409)
+        self.assertEqual(self.get('/admin').json['transfers'][0]['status'],'Proposed')
+
+    def test_undo_requires_admin(self):
+        self.assertEqual(self.post('/admin/transfers/1',{'status':'Undone'}).status_code,403)
+
     def test_T28_transfer_role(self):self.assertEqual(self.post('/admin/transfers',{'receiving':2,'offering':5,'units':2}).status_code,403)
 
     def test_stock_create_and_duplicate(self):
